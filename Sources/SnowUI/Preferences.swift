@@ -27,15 +27,16 @@ public final class Preferences {
 
     public var density: SnowDensity {
         get {
-            guard store.object(forKey: Keys.density) != nil else { return .steady }
-            return SnowDensity(rawValue: store.integer(forKey: Keys.density)) ?? .steady
+            guard store.object(forKey: Keys.density) != nil else { return .light }
+            return SnowDensity(rawValue: store.integer(forKey: Keys.density)) ?? .light
         }
         set { store.set(newValue.rawValue, forKey: Keys.density) }
     }
 
     public var wind: WindModel {
         get {
-            let speed = store.object(forKey: Keys.windSpeed) as? Double ?? 0.15
+            // По умолчанию — ШТИЛЬ (скорость 0). Направление любое, роли не играет.
+            let speed = store.object(forKey: Keys.windSpeed) as? Double ?? 0.0
             let angle = store.object(forKey: Keys.windAngle) as? Double ?? Double.pi / 2
             return WindModel(speed: Float(speed), angleRadians: Float(angle))
         }
