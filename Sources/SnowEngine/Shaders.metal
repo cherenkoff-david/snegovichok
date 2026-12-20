@@ -360,7 +360,8 @@ vertex SnowVertexOut snowVertex(
     out.color = hidden ? float4(1.0, 1.0, 1.0, 0.0) : float4(1.0, 1.0, 1.0, 1.0);
     // Заметно крупнее, чтобы читались 6 лучей звёздочки (мелкие точки
     // сливаются в кружок при антиалиасинге).
-    out.pointSize = hidden ? 0.0 : max(14.0, f.radius * 5.4);
+    // Меньше размером, но с большим числом лучей (8) — изящные снежинки.
+    out.pointSize = hidden ? 0.0 : max(9.0, f.radius * 3.8);
     return out;
 }
 
@@ -371,10 +372,10 @@ fragment float4 snowFragment(SnowVertexOut in [[stage_in]],
     float r = length(c) * 2.0;        // 0 в центре, ~1 у края
     float ang = atan2(c.y, c.x);
 
-    // 6 лучей с острыми «долинами» между ними: берём cos(6θ), возводим
+    // 8 лучей с острыми «долинами» между ними: берём cos(8θ), возводим
     // в степень, чтобы лучи были тонкими и хорошо различимыми.
-    float lobes = 0.5 + 0.5 * cos(ang * 6.0);
-    float arm = pow(lobes, 4.0);      // тонкие острые лучи
+    float lobes = 0.5 + 0.5 * cos(ang * 8.0);
+    float arm = pow(lobes, 5.0);      // тонкие острые лучи (8 штук — тоньше)
 
     // Вдоль луча радиус доходит до ~1, между лучами — только маленький центр.
     float rayLen = mix(0.22, 1.0, arm);
