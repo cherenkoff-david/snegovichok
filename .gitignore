@@ -1,0 +1,25 @@
+# SwiftPM / сборка
+.build/
+build/
+*.dmg
+*.app/
+
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Редакторы
+.vscode/
+.idea/
+*.xcodeproj
+*.xcworkspace/xcuserdata/
+xcuserdata/
+
+# Временные
+*.swp
+*.air
+*.metallib
+.audit/

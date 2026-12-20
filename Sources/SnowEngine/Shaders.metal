@@ -1,0 +1,393 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct Snowflake {
+    float2 position;
+    float2 velocity;
+    float radius;
+    float phase;
+    float stuck;      // 1.0 = снежинка лежит на кромке окна (сугроб)
+    float stuckTime;  // сколько секунд уже лежит
+    float fade;       // 1 = норма; сброшенный котёнком снег быстро убывает к 0
+};
+
+struct SnowUniforms {
+    float2 viewportSize;
+    float topInset;   // высота панели меню/notch — снег не входит в эту полосу
+    float deltaTime;
+    float time;
+    float2 windVector;
+    float gravity;
+    float collisionBias;
+    // 1 = режим «снеговик»: снег не тает, копится шапкой. 0 = «талый» режим.
+    float accumulateOnly;
+    // Зоны, «выметенные» котёнком (drawable px: minX,minY,maxX,maxY).
+    // Лежащий снег внутри них снова падает (уходит в респавн).
+    // sweepMeta.x = число валидных прямоугольников (0…4); .yzw — выравнивание.
+    float4 sweepMeta;
+    float4 sweepRects[4];
+};
+
+struct Rect {
+    float minX;
+    float minY;
+    float maxX;
+    float maxY;
+};
+
+kernel void simulateFlakes(
+    device Snowflake *flakes [[buffer(0)]],
+    constant SnowUniforms &u [[buffer(1)]],
+    constant Rect *ledges [[buffer(2)]],
+    uint id [[thread_position_in_grid]]
+) {
+    Snowflake f = flakes[id];
+    float dt = u.deltaTime;
+
+    // Качание уменьшено: при горизонтальном ветре (|wind| до 0.4 * 40 = 16 px/с)
+    // амплитуда 6 px больше не «съедает» направление.
+    // Отдельные составляющие: базовая гравитация всегда вниз, ветер — отдельный
+    // горизонтальный вектор (не смешиваем с «юг/север»). Качание минимальное,
+    // чтобы направление не терялось.
+    // Всегда лёгкое боковое качание: даже при «штиле» снег не падает строго
+    // вертикально. Две гармоники разных частот дают нелинейный «живой» дрейф.
+    float sway = sin(u.time * 1.15 + f.phase) * 9.0
+               + sin(u.time * 2.7 + f.phase * 1.9) * 4.0;
+    float windX = u.windVector.x * 200.0 + sway;
+    // У вертикальной составляющей ветра уменьшенный вес: она усиливает/ослабляет
+    // падение, но не переворачивает его (снег не должен лететь вверх).
+    float windY = u.windVector.y * 60.0;
+    float gravY = u.gravity * (0.6 + f.radius * 0.2) + windY;
+
+    bool stuck = f.stuck > 0.5;
+
+    // Котёнок «выметает» снег по пути: лежащий снег внутри sweep-зоны
+    // перестаёт лежать и БЫСТРО ТАЕТ. Сброшенные снежинки получают fade < 1:
+    // падают ускоренно и стремительно испаряются, чтобы не загораживать окно.
+    if (stuck && u.sweepMeta.x > 0.5) {
+        int sc = int(u.sweepMeta.x);
+        for (int si = 0; si < 4; ++si) {
+            if (si >= sc) { break; }
+            float4 sr = u.sweepRects[si];
+            if (f.position.x >= sr.x && f.position.x <= sr.z &&
+                f.position.y >= sr.y && f.position.y <= sr.w) {
+                f.stuck = 0.0;
+                f.stuckTime = 0.0;
+                // Сброшенный снег падает чуть быстрее обычного (×1.8) и тает
+                // за ~0.9 с — заметно исчезает быстрее обычного, но глаз успевает
+                // увидеть, как он ссыпается с кромки.
+                f.velocity = float2(windX * 0.6, gravY * 1.8);
+                f.fade = 0.999;             // включаем ускоренное таяние с этого кадра
+                float push = (fmod(f.phase * 11.0, 1.0) - 0.5) * 8.0;
+                f.position = float2(f.position.x + push, f.position.y + 6.0);
+                flakes[id] = f;
+                return;
+            }
+        }
+    }
+
+    // «Талый» сброшенный снег: fade убывает за ~0.9 с, падает чуть быстрее
+    // обычного и уменьшается — исчезает, но не мгновенно, чтобы глаз успел
+    // увидеть ссыпание. По достижении fade 0 — уходит в обычный нижний респавн.
+    bool isMelting = f.fade < 1.0;
+    if (isMelting) {
+        f.fade -= dt / 0.9;
+        float scale = clamp(f.fade, 0.0, 1.0);
+        f.radius = 1.4 * scale + 1.0;   // к концу жизни мельчает, но видима дольше
+        f.position = float2(f.position.x + windX * 0.6 * dt,
+                            f.position.y + gravY * 1.8 * dt);
+        if (f.fade <= 0.0) {
+            // Талая снежинка «испарилась». Возвращаем её СВЕРХУ кадра (как обычный
+            // респавн), но X и глубину появления берём из некоррелированного хэша
+            // (phase × time), а не из fmod(phase*k) — иначе тысячи одновременно
+            // растаявших снежинок появляются вверху дугой/«причёсанным» паттерном.
+            // Разброс по большой off-screen глубине (до 2× высоты) разводит их по
+            // времени входа, поэтому сверху нет сплошной арки.
+            float wM = max(1.0, u.viewportSize.x);
+            float hM = max(1.0, u.viewportSize.y);
+            float topM = max(0.0, u.topInset);
+            float seed = f.phase * 12.9898 + u.time * 78.233;
+            float hx = fract(sin(seed) * 43758.5453);
+            float hy = fract(sin(seed + 1.2345) * 24634.6345);
+            // X — по всей ширине, Y — над верхом кадра, растянут до 2 высот:
+            // снежинки входят в кадр в разное время, без синхронной «арки».
+            f.position = float2(hx * wM,
+                                topM - 8.0 - hy * (hM * 2.0));
+            f.velocity = float2(windX, gravY);
+            f.fade = 1.0;
+            f.radius = 1.4 + fmod(f.phase * 71.0 + u.time * 0.13, 1.0) * 2.2;
+            f.stuck = 0.0;
+            f.stuckTime = 0.0;
+        }
+        flakes[id] = f;
+        return;
+    }
+
+    // Снег копится шапкой (а не в одну линию): высота шапки над кромкой
+    // не более ~12 px. Снежинки, которые хотят лечь на кромку, распределяются
+    // по высоте хешем от фазы; так формируется «шапка» и на окне, и на доке.
+    float ledgeThickness = 24.0;
+
+    float newX = f.position.x + windX * dt;
+    float newY = f.position.y;
+
+    if (stuck) {
+        // Лёжа на кромке — просто едет по X (ветер), но с малым коэффициентом,
+        // чтобы снег не «уезжал» через всю кромку за секунду.
+        newX = f.position.x + windX * dt * 0.3;
+        f.stuckTime += dt;
+        // «Таяние» шапки: последние 2 с жизни снежинка уменьшается в размере
+        // (визуально испаряется), а не исчезает рывком. Начальный радиус
+        // восстанавливаем при вылете — см. respawn ниже.
+
+        // Ограничение накопления: снежинка «соскальзывает» после нескольких секунд.
+        // Чем больше радиус, тем быстрее скатывается — крупные скатываются первыми.
+        // Сугроб живёт дольше и толще: длинный «шапочный» период лежания,
+        // с персональным хешем на каждую снежинку, чтобы не сыпался разом.
+        // На кромке снежинка может лежать до 8 + 9 = 17 с. Это «шапка»:
+        // плотный слой не рассыпается сразу, а держится, как снег на подоконнике.
+        // В режиме «снеговик» она не сходит вовсе — накапливаем до толстого слоя.
+        float slideAfter = (u.accumulateOnly > 0.5)
+            ? 1e9
+            : 15.0 + fmod(f.phase * 0.37, 18.0) - f.radius * 0.3;
+        // За 2 с до схода плавно «испаряем» снежинку.
+        float meltStart = slideAfter - 2.0;
+        if (f.stuckTime > meltStart && slideAfter > 2.0) {
+            float melt = clamp(1.0 - (f.stuckTime - meltStart) / 2.0, 0.15, 1.0);
+            // radius используем прямо, без отдельного поля «baseR», т.к. при
+            // респавне/сходе создаём новую снежинку со свежим радиусом.
+            f.radius = f.radius * (0.85 + melt * 0.15);
+        }
+        if (f.stuckTime > slideAfter) {
+            stuck = false;
+            f.stuck = 0.0;
+            f.stuckTime = 0.0;
+            // Сдвигаем X по хешу от фазы, чтобы снежинка провалилась в «щель» сугроба
+            // и не села обратно на ту же кромку в следующем кадре.
+            float push = (fmod(f.phase * 13.0, 1.0) - 0.5) * 10.0;
+            newX = f.position.x + push;
+            // Проваливаемся сквозь кромку на несколько пикселей, но физической
+            // телепортацией: шаг не больше одного кадра падения, иначе глаз
+            // читает это как «рывок» вниз по экрану.
+            newY = f.position.y + 2.0;
+        } else {
+            // Проверяем, на какой кромке лежим, и не сходим ли с неё по X.
+            bool stillOnLedge = false;
+            for (uint i = 0; i < 32u; ++i) {
+                Rect r = ledges[i];
+                if (r.minY < 0.0 || r.maxX <= r.minX || r.maxY <= r.minY) { continue; }
+                if (newX >= r.minX && newX <= r.maxX &&
+                    f.position.y >= r.minY - ledgeThickness - 1.0 &&
+                    f.position.y <= r.minY + 2.0) {
+                    stillOnLedge = true;
+                    // Остаёмся на НАШЕМ слое (не «душим» до плоской линии).
+                    newY = f.position.y;
+                    break;
+                }
+            }
+            if (!stillOnLedge) {
+                // Снежинка сошла с кромки — снова падает.
+                stuck = false;
+                f.stuck = 0.0;
+                f.stuckTime = 0.0;
+                newY = f.position.y + gravY * dt;
+            }
+        }
+    } else {
+        newY = f.position.y + gravY * dt;
+
+        // Тело окна — сплошная преграда: снег не рисуется поверх содержимого
+        // и не «виден сквозь» более верхние окна. Поймали — сразу в респавн сверху.
+        bool buried = false;
+        for (uint i = 0; i < 32u; ++i) {
+            Rect r = ledges[i];
+            if (r.minY < 0.0 || r.maxX <= r.minX || r.maxY <= r.minY) { continue; }
+            // Окно «погребает» снежинку только если до этого она была выше его верхней
+            // границы. Иначе разрешаем садиться на верхнюю кромку дока, у которого
+            // прямоугольник закрывает низ экрана и «поймал» бы снежинку до проверки.
+            if (newX >= r.minX && newX <= r.maxX && newY > r.minY + 2.0 && newY < r.maxY
+                && f.position.y <= r.minY + 2.0) {
+                buried = true;
+                break;
+            }
+        }
+        if (buried) {
+            // Снежинка, которая попала в тело окна, уходит в обычный респавн
+            // сверху; это не «останавливает» снегопад, а лишь перезапускает
+            // конкретную частицу. Ниже блок ниже применит её край.
+            float hh = max(1.0, u.viewportSize.y);
+            float topB = max(0.0, u.topInset);
+            float bandB = clamp(hh * 0.18, 1.0, max(1.0, hh - topB));
+            f.position = float2(fmod(f.position.x + 71.0, max(1.0, u.viewportSize.x)),
+                                topB - 8.0 - fmod(f.phase * 5.17 + u.time * 0.23, bandB));
+            f.stuck = 0.0;
+            f.stuckTime = 0.0;
+            f.velocity = float2(windX, gravY);
+            flakes[id] = f;
+            return;
+        }
+
+        // Проверка приземления на верхнюю кромку окна.
+        for (uint i = 0; i < 32u; ++i) {
+            Rect r = ledges[i];
+            if (r.minY < 0.0 || r.maxX <= r.minX || r.maxY <= r.minY) { continue; }
+            if (newX >= r.minX && newX <= r.maxX &&
+                f.position.y <= r.minY + 2.0 && newY >= r.minY) {
+                // Хашем по фазе: часть снежинок «ложится» на второй-третий слой
+                // шапки, а не в одну линию. Так шапка получает толщину.
+                float hFrac = fmod(f.phase * 7.13 + f.position.x * 0.017, 1.0);
+                newY = r.minY - hFrac * ledgeThickness;
+                stuck = true;
+                f.stuck = 1.0;
+                f.stuckTime = 0.0;
+                break;
+            }
+        }
+    }
+
+    f.position = float2(newX, newY);
+    f.velocity = float2(windX, stuck ? 0.0 : gravY);
+
+
+    // Если снежинка оказалась под окном (окно переехало/раскрылось поверх неё) —
+    // убираем её в респавн, чтобы не было артефактов «сквозь» окна.
+    for (uint i = 0; i < 32u; ++i) {
+        Rect r = ledges[i];
+        if (r.minY < 0.0 || r.maxX <= r.minX || r.maxY <= r.minY) { continue; }
+        if (f.position.x > r.minX && f.position.x < r.maxX &&
+            f.position.y > r.minY + 2.0 && f.position.y < r.maxY) {
+            // Убираем снег с содержимого окна: отправляем далеко за нижнюю границу,
+            // его тут же подхватит обычный респавн снизу — без «прыжка» вверх по экрану,
+            // который читался как быстрый вертикальный мусор.
+            float hh = max(1.0, u.viewportSize.y);
+            f.position = float2(fmod(f.position.x, max(1.0, u.viewportSize.x)), hh + 20.0);
+            f.velocity = float2(windX, gravY);
+            f.stuck = 0.0;
+            f.stuckTime = 0.0;
+            flakes[id] = f;
+            return;
+        }
+    }
+
+    // Шапка экрана (меню-бар/notch) — зона, куда снег не сыплется вовсе.
+    // Верх полосы, в которой снежинка входит в кадр, = topInset.
+    float top = max(0.0, u.topInset);
+    // Дошла до низа кадра — новая попытка выхода. Верхняя точка появления
+    // ровно topInset - 2, поэтому снежинка физически не может находиться над
+    // панелью меню в момент отрисовки, она входит в кадр только ниже topInset.
+    if (f.position.y > u.viewportSize.y + 8.0) {
+        float h = max(1.0, u.viewportSize.y);
+        // Ширина полосы респавна: 60% высоты кадра, чтобы не собиралась плотная
+        // «линия новая» — снежинки распределены по всей верхней трети.
+        float band = clamp(h * 0.60, 1.0, max(1.0, u.viewportSize.y - top));
+        f.position.y = top - 8.0 - fmod(f.phase * 7.31 + u.time * 0.37, band);
+        f.position.x = fmod(f.position.x + 97.0, max(1.0, u.viewportSize.x));
+        f.velocity = float2(windX, gravY);
+        f.stuck = 0.0;
+        f.stuckTime = 0.0;
+        // Восстановить размер после «таяния»: хеш по фазе → свежий радиус 1.4…3.6 px.
+        f.radius = 1.4 + fmod(f.phase * 71.0 + u.time * 0.13, 1.0) * 2.2;
+    }
+    // Обёртка по X: снежинка, вылетевшая за край, появляется с противоположной стороны.
+    // Раньше это делалось с "+-8", но вместе с `sway` давало «наклонный дрейф» —
+    // снег скапливался в одной части экрана.
+    // Также независимо от этого — wrap при x < 0 / x > w.
+    if (f.position.x < 0.0) {
+        f.position.x = fmod(f.position.x, max(1.0, u.viewportSize.x)) + u.viewportSize.x;
+    } else if (f.position.x >= u.viewportSize.x) {
+        f.position.x = fmod(f.position.x, max(1.0, u.viewportSize.x));
+    }
+    flakes[id] = f;
+}
+
+struct SnowVertexOut {
+    float4 position [[position]];
+    float4 color;
+    float pointSize [[point_size]];
+};
+
+vertex SnowVertexOut snowVertex(
+    uint id [[vertex_id]],
+    const device Snowflake *flakes [[buffer(0)]],
+    constant SnowUniforms &u [[buffer(1)]]
+) {
+    Snowflake f = flakes[id];
+    SnowVertexOut out;
+    float2 ndc;
+    ndc.x = (f.position.x / max(1.0, u.viewportSize.x)) * 2.0 - 1.0;
+    ndc.y = 1.0 - (f.position.y / max(1.0, u.viewportSize.y)) * 2.0;
+    out.position = float4(ndc, 0.0, 1.0);
+    // Прячем снежинки над видимой областью (респавн-полоса, top inset):
+    // иначе их видно в меню-баре во время входа в кадр.
+    bool hidden = f.position.y < u.topInset - 8.5 || f.position.y > u.viewportSize.y + 8.5;
+    // Минимальный размер частицы заметно крупнее прежнего: 6 px вместо 4.
+    // На M1/Metal point-size ограничен 511 px, но маленькие частицы легко
+    // «замываются» сглаживанием; 6 px дают стабильную видимость.
+    out.color = hidden ? float4(1.0, 1.0, 1.0, 0.0) : float4(1.0, 1.0, 1.0, 1.0);
+    out.pointSize = hidden ? 0.0 : max(6.0, f.radius * 4.2);
+    return out;
+}
+
+fragment float4 snowFragment(SnowVertexOut in [[stage_in]],
+                             float2 pointCoord [[point_coord]]) {
+    float2 c = pointCoord - 0.5;
+    float d = length(c) * 2.0;
+    if (d > 1.0) { discard_fragment(); }
+    float soft = smoothstep(1.0, 0.55, d);
+    float4 color = in.color;
+    color.a *= soft;
+    return color;
+}
+
+
+// ─── Рисование котёнка и снеговика (спрайты из простых фигур) ────────────────
+
+struct SpriteVertex {
+    float2 position;   // в drawable-пикселях, top-left
+    float4 color;
+    float size;        // радиус кругового «пятна» (px); 0 — квадратик
+    float kind;        // 0 = круг, 1 = фигура (углы будут прямыми через квадрат)
+};
+
+struct SpriteUniforms {
+    float2 viewportSize;
+};
+
+struct SpriteVertexOut {
+    float4 position [[position]];
+    float4 color;
+    float pointSize [[point_size]];
+};
+
+vertex SpriteVertexOut spriteVertex(
+    uint id [[vertex_id]],
+    const device SpriteVertex *verts [[buffer(0)]],
+    constant SpriteUniforms &u [[buffer(1)]]
+) {
+    SpriteVertex v = verts[id];
+    SpriteVertexOut out;
+    // Квады: каждый спрайт = 6 вершин (2 треугольника). Вершина 0..2 = левый
+    // треугольник, 3..5 = правый. Локальные UV задаём в точке шейдера через
+    // point_coord, поэтому pointSize здесь — размер стороны квадрата.
+    // Способ простой: рисуем point-quad с размером size; в Metal point-size
+    // ограничен 511 px у некоторых GPU. Если нужно больше — увеличивайте
+    // size через несколько перекрывающихся point-спрайтов (см. Snowman).
+    float2 ndc;
+    ndc.x = (v.position.x / max(1.0, u.viewportSize.x)) * 2.0 - 1.0;
+    ndc.y = 1.0 - (v.position.y / max(1.0, u.viewportSize.y)) * 2.0;
+    out.position = float4(ndc, 0.0, 1.0);
+    out.color = v.color;
+    out.pointSize = clamp(v.size, 1.0, 500.0);
+    return out;
+}
+
+fragment float4 spriteFragment(SpriteVertexOut in [[stage_in]],
+                               float2 pointCoord [[point_coord]]) {
+    float2 c = pointCoord - 0.5;
+    float d = length(c) * 2.0;
+    if (d > 1.0) { discard_fragment(); }
+    float soft = smoothstep(1.0, 0.8, d);
+    float4 color = in.color;
+    color.a *= soft;
+    return color;
+}
