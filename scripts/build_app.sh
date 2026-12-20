@@ -10,7 +10,7 @@ BUILD_DIR="$ROOT/build"
 APP_NAME="Снеговичок"
 BUNDLE_ID="ru.snegovichok.app"
 EXECUTABLE="Snegovichok"
-VERSION="0.2.0"
+VERSION="0.3.0"
 
 cd "$ROOT"
 

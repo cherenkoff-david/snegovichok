@@ -112,6 +112,11 @@ public final class MenuBarController {
 
         menu.addItem(.separator())
 
+        let uninstall = NSMenuItem(title: "Удалить приложение…",
+                                   action: #selector(uninstallApp), keyEquivalent: "")
+        uninstall.target = self
+        menu.addItem(uninstall)
+
         let quit = NSMenuItem(title: "Выйти", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -179,5 +184,39 @@ public final class MenuBarController {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+
+    @objc private func uninstallApp() {
+        let alert = NSAlert()
+        alert.messageText = "Удалить «Снеговичок»?"
+        alert.informativeText = "Приложение будет перемещено в Корзину, а автозапуск отключён. Вы сможете восстановить его из Корзины."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Удалить")
+        alert.addButton(withTitle: "Отмена")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        // Отключаем автозапуск, чтобы не остался висячий логин-айтем.
+        prefs.loginEnabled = false
+        prefs.applyLoginItem()
+
+        let appURL = Bundle.main.bundleURL
+        // Не удаляем, если запущено не из .app (например, отладочный бинарь).
+        guard appURL.pathExtension == "app" else {
+            NSApp.terminate(nil)
+            return
+        }
+        NSWorkspace.shared.recycle([appURL]) { _, error in
+            DispatchQueue.main.async {
+                if let error {
+                    let err = NSAlert()
+                    err.messageText = "Не удалось удалить приложение"
+                    err.informativeText = error.localizedDescription
+                    err.addButton(withTitle: "ОК")
+                    err.runModal()
+                } else {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
     }
 }
