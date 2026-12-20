@@ -39,13 +39,13 @@ public final class SnowmanAnimation {
 
     private let walkDuration: TimeInterval = 6.0
     private let snowmanLinger: TimeInterval = 8.0
-    /// Порог появления котёнка — пропорционален ширине кромки. Основной
-    /// критерий теперь — ПОЛНОЕ покрытие по ширине (coverage >= 0.98, без белых
-    /// пропусков). Толщина — вспомогательная: ~1.2 снежинки на px кромки.
-    private let startRatio: Float = 1.2
+    /// Порог появления котёнка — пропорционален ширине кромки. Нужен заметно
+    /// больший сугроб: полное покрытие (coverage >= 0.98) И толщина ~2.2
+    /// снежинки на px кромки (1111 px → ~2444, 626 px → ~1377).
+    private let startRatio: Float = 2.2
 
     private func startRequirement(_ width: Float) -> Int {
-        max(300, Int(width * startRatio))
+        max(500, Int(width * startRatio))
     }
 
     private var episodes: [String: Episode] = [:]
