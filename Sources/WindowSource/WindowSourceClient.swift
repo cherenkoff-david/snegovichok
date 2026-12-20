@@ -8,7 +8,7 @@ import CoreGraphics
 /// и даёт координаты окон в глобальных координатах экрана (Y сверху вниз).
 /// ScreenCaptureKit используется только как дополнительный триггер запроса доступа.
 public final class WindowSourceClient {
-    public var onWindows: (([CGRect]) -> Void)?
+    public var onWindows: (([CGRect], [CGRect]) -> Void)?
 
     private var timer: Timer?
     private var isRunning = false
@@ -45,6 +45,10 @@ public final class WindowSourceClient {
 
         var rects: [CGRect] = []
         rects.reserveCapacity(infoList.count)
+        // Тело САМОГО ПЕРЕДНЕГО (активного) окна. CGWindowList отдаёт окна
+        // от фронта к тылу, поэтому первое подходящее layer-0 окно — активное.
+        // Снег прячем только в нём: над неактивными окнами снегу летать можно.
+        var activeBody: CGRect? = nil
 
         // Dock и верхняя панель меню не нужны как «снежные кромки»: они забирают
         // край экрана целиком и превращают его в один гигантский сугроб.
@@ -73,6 +77,7 @@ public final class WindowSourceClient {
                           y: rect.minY.rounded(),
                           width: rect.width.rounded(),
                           height: rect.height.rounded())
+            if activeBody == nil { activeBody = rect }
             rects.append(rect)
         }
 
@@ -84,12 +89,19 @@ public final class WindowSourceClient {
             hash.combine(Int(r.minX)); hash.combine(Int(r.minY))
             hash.combine(Int(r.width)); hash.combine(Int(r.height))
         }
+        // Активное окно тоже в сигнатуру: при смене фокуса (тот же набор окон)
+        // фронтальное окно меняется — сигнатура должна обновиться.
+        if let a = activeBody {
+            hash.combine(7); hash.combine(Int(a.minX)); hash.combine(Int(a.minY))
+            hash.combine(Int(a.width)); hash.combine(Int(a.height))
+        }
         let signature = hash.finalize()
         guard signature != lastSignature else { return }
         lastSignature = signature
 
+        let bodies: [CGRect] = activeBody.map { [$0] } ?? []
         DispatchQueue.main.async { [weak self] in
-            self?.onWindows?(rects)
+            self?.onWindows?(rects, bodies)
         }
     }
 }

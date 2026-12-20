@@ -38,8 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.isSnowing = !prefs.isPaused
         coordinator.setAccumulationMode(prefs.accumulationMode)
 
-        source.onWindows = { [weak coordinator] rects in
-            coordinator?.setLedges(rects)
+        source.onWindows = { [weak coordinator] rects, activeBodies in
+            coordinator?.setLedges(rects, activeBodies: activeBodies)
         }
         source.start()
 

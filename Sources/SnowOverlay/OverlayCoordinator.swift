@@ -442,7 +442,7 @@ public final class OverlayCoordinator {
         }
     }
 
-    public func setLedges(_ rects: [CGRect]) {
+    public func setLedges(_ rects: [CGRect], activeBodies: [CGRect] = []) {
         // CGWindowList отдаёт глобальные координаты: origin — левый верхний угол
         // ГЛАВНОГО экрана (primary), Y растёт вниз. Шейдер работает в top-left
         // координатах своего оверлея, поэтому:
@@ -466,8 +466,6 @@ public final class OverlayCoordinator {
                                        height: windowFrame.height)
             var local: [CGRect] = []
             local.reserveCapacity(rects.count)
-            var bodiesLocal: [CGRect] = []
-            bodiesLocal.reserveCapacity(rects.count)
             for rect in rects {
                 // ВАЖНО: для снега нам нужна ТОЛЬКО кромка (верх окна), а не
                 // всё окно. Если оставить окно целиком, шейдер считает любую
@@ -483,9 +481,14 @@ public final class OverlayCoordinator {
                                     y: intersection.minY - cgWindowFrame.minY,
                                     width: intersection.width,
                                     height: 2))
+            }
 
-                // Полное тело окна — чтобы ПОЛНОСТЬЮ спрятать падающий внутри
-                // него снег. Полоса дока (height == 2) телом не считается.
+            // Телом-преградой считаем ТОЛЬКО активное (переднее) окно: в нём
+            // снег прячется, чтобы не загораживать содержимое. Над неактивными
+            // (фоновыми) окнами снегу, сносимому ветром, летать можно.
+            var bodiesLocal: [CGRect] = []
+            bodiesLocal.reserveCapacity(activeBodies.count)
+            for rect in activeBodies {
                 guard rect.height > 4 else { continue }
                 let body = rect.intersection(cgWindowFrame)
                 if body.isNull || body.width < 40 || body.height < 4 { continue }
