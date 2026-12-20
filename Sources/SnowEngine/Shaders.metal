@@ -27,6 +27,10 @@ struct SnowUniforms {
     // sweepMeta.x = число валидных прямоугольников (0…4); .yzw — выравнивание.
     float4 sweepMeta;
     float4 sweepRects[4];
+    // Порыв ветра при перетаскивании окна: origin.xy, dir.xy (направление),
+    // strength, radius (в drawable px). strength 0 — порыва нет.
+    float4 gustOriginDir;
+    float4 gustStrengthRadius;
 };
 
 struct Rect {
@@ -65,6 +69,35 @@ kernel void simulateFlakes(
     float windY = u.windVector.y * 60.0;
     // Скорость падения масштабируется глубиной: дальние падают медленно.
     float gravY = (u.gravity * (0.6 + f.radius * 0.2)) * parallax + windY;
+
+    // ПОРЫВ ВЕТРА при перетаскивании окна: в радиусе от origin снег относится
+    // в направлении dir со силой strength. Лежащие снежинки срываются с кромки.
+    float gustBoost = 0.0;
+    if (u.gustStrengthRadius.x > 0.001) {
+        float2 gOrigin = u.gustOriginDir.xy;
+        float2 gDir = u.gustOriginDir.zw;
+        float gStrength = u.gustStrengthRadius.x;
+        float gRadius = max(1.0, u.gustStrengthRadius.y);
+        float2 dvec = f.position - gOrigin;
+        float dist = length(dvec);
+        float falloff = clamp(1.0 - dist / gRadius, 0.0, 1.0);
+        // Боковой вклад сильнее, лёгкий подъём вверх-в сторону (вихрь).
+        float2 gustVel = gDir * gStrength * falloff;
+        windX += gustVel.x;
+        gravY += gustVel.y;
+        gustBoost = falloff;
+        // Срываем лежащий снег в зоне порыва.
+        if (f.stuck > 0.5 && falloff > 0.05) {
+            f.stuck = 0.0;
+            f.stuckTime = 0.0;
+            // Подбрасываем в направлении ветра + вверх, чтобы снег «взвился».
+            f.velocity = float2(gDir.x * gStrength * falloff,
+                                gDir.y * gStrength * falloff - 40.0 * falloff);
+            f.position = f.position + float2(gDir.x, gDir.y) * 2.0;
+            flakes[id] = f;
+            return;
+        }
+    }
 
     bool stuck = f.stuck > 0.5;
 

@@ -63,6 +63,10 @@ public struct SnowUniforms {
     public var sweepRects: (
         SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>
     )
+    /// Порыв при перетаскивании окна: origin.xy, dir.xy.
+    public var gustOriginDir: SIMD4<Float>
+    /// strength, radius (drawable px), 0, 0.
+    public var gustStrengthRadius: SIMD4<Float>
 
     public init(viewportSize: SIMD2<Float> = .zero,
                 topInset: Float = 0,
@@ -82,6 +86,8 @@ public struct SnowUniforms {
         self.accumulateOnly = accumulateOnly
         self.sweepMeta = .zero
         self.sweepRects = (.zero, .zero, .zero, .zero)
+        self.gustOriginDir = .zero
+        self.gustStrengthRadius = .zero
     }
 }
 

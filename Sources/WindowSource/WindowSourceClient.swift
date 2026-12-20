@@ -8,7 +8,22 @@ import CoreGraphics
 /// и даёт координаты окон в глобальных координатах экрана (Y сверху вниз).
 /// ScreenCaptureKit используется только как дополнительный триггер запроса доступа.
 public final class WindowSourceClient {
-    public var onWindows: (([CGRect], [CGRect]) -> Void)?
+    public var onWindows: (([CGRect], [CGRect], GustDrag?) -> Void)?
+
+    /// Порыв ветра от перетаскивания окна. Координаты — глобальные CG (top-left,
+    /// Y вниз), направление — вектор, сила — px/с.
+    public struct GustDrag {
+        public var originX: CGFloat
+        public var originY: CGFloat
+        public var dirX: CGFloat
+        public var dirY: CGFloat
+        public var strength: CGFloat
+    }
+
+    private var lastActiveRect: CGRect?
+    private var lastActiveAt: TimeInterval = 0
+    /// Прямоугольники окон на прошлом обновлении (по индексу) — для детекта перетаскивания.
+    private var lastRects: [Int: CGRect] = [:]
 
     private var timer: Timer?
     private var isRunning = false
@@ -96,12 +111,55 @@ public final class WindowSourceClient {
             hash.combine(Int(a.width)); hash.combine(Int(a.height))
         }
         let signature = hash.finalize()
-        guard signature != lastSignature else { return }
-        lastSignature = signature
+
+        // Обнаружение перетаскивания ЛЮБОГО окна → порыв ветра.
+        // Сравниваем прямоугольники окон с прошлым обновлением; берём окно,
+        // сдвинувшееся сильнее всех. Так перетаскивание любого окна (не только
+        // переднего) поднимает снег вокруг него.
+        var gust: GustDrag? = nil
+        let now = CACurrentMediaTime()
+        let dt = max(0.05, now - lastActiveAt)
+        var bestMove: CGFloat = 0
+        var bestDx: CGFloat = 0
+        var bestDy: CGFloat = 0
+        var bestRect: CGRect? = nil
+        for (i, r) in rects.enumerated() where r.height > 4 {
+            guard let prev = lastRects[i] else { continue }
+            // Сопоставляем по ближайшему предыдущему окну с похожим размером.
+            let dx = r.midX - prev.midX
+            let dy = r.midY - prev.midY
+            let move = hypot(dx, dy)
+            let sizeDelta = abs(r.width - prev.width) + abs(r.height - prev.height)
+            if sizeDelta < 40, move > bestMove {
+                bestMove = move; bestDx = dx; bestDy = dy; bestRect = r
+            }
+        }
+        // Скорость сдвига (CSS px/с). Порог отсекает мелкие дрожания.
+        let moveSpeed = bestMove / CGFloat(dt)
+        if bestMove > 10, moveSpeed > 60, let br = bestRect {
+            let len = max(0.001, hypot(bestDx, bestDy))
+            let strength = min(2800, 700 + moveSpeed * 1.2)
+            gust = GustDrag(originX: br.midX, originY: br.midY,
+                            dirX: bestDx / len, dirY: bestDy / len,
+                            strength: strength)
+        }
+        // Сохраняем текущие прямоугольники для следующего сравнения.
+        var newLast: [Int: CGRect] = [:]
+        for (i, r) in rects.enumerated() { newLast[i] = r }
+        lastRects = newLast
+        lastActiveAt = now
+        lastActiveRect = activeBody
 
         let bodies: [CGRect] = activeBody.map { [$0] } ?? []
+        // При порыве доставляем событие даже если геометрия по сигнатуре та же
+        // (идёт перетаскивание — снег должен реагировать непрерывно).
+        if gust == nil {
+            guard signature != lastSignature else { return }
+        }
+        lastSignature = signature
+
         DispatchQueue.main.async { [weak self] in
-            self?.onWindows?(rects, bodies)
+            self?.onWindows?(rects, bodies, gust)
         }
     }
 }

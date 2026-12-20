@@ -1,6 +1,7 @@
 import AppKit
 import MetalKit
 import SnowEngine
+import WindowSource
 import simd
 
 /// Прозрачное окно на весь экран: клики сквозь, поверх всех окон.
@@ -44,6 +45,18 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
     }
 
     public var acceptsCatch: Bool = false
+    /// Порыв ветра от перетаскивания окна (drawable px). Затухает сам.
+    public struct Gust {
+        public var origin: SIMD2<Float>
+        public var direction: SIMD2<Float>
+        public var strength: Float
+        public var radius: Float
+    }
+    /// Новый порыв, установленный из setLedges; в draw() переносится в активный
+    /// gust с временем жизни.
+    public var pendingGust: Gust?
+    private var activeGust: Gust?
+    private var gustSetAt: TimeInterval = 0
     /// Глушит обновление симуляции. Пауза ставит false: кадр не продвигает
     /// частицы, снег замирает на месте (а не просто прячется окно).
     public var renderingEnabled: Bool = true
@@ -174,6 +187,31 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         uniforms.deltaTime = dt
         uniforms.time = elapsedTime
 
+        // Порыв ветра: переносим новый порыв в активный и затухаем за ~0.55 с.
+        // Пока перетаскивание идёт, pendingGust обновляется каждый тик — порыв
+        // «держится»; после отпускания затухает плавно.
+        if let pg = pendingGust {
+            activeGust = pg
+            gustSetAt = nowFrame
+            pendingGust = nil
+            if ProcessInfo.processInfo.environment["SNEG_DEBUG"] != nil {
+                NSLog("gust: origin=(%.0f,%.0f) dir=(%.2f,%.2f) strength=%.0f r=%.0f",
+                      pg.origin.x, pg.origin.y, pg.direction.x, pg.direction.y, pg.strength, pg.radius)
+            }
+        }
+        if let g = activeGust {
+            let ageF = Float(nowFrame - gustSetAt)
+            let life: Float = 0.55
+            if ageF >= life {
+                activeGust = nil
+            } else {
+                let fadeG = 1.0 - ageF / life
+                uniforms.gustOriginDir = SIMD4<Float>(g.origin.x, g.origin.y,
+                                                       g.direction.x, g.direction.y)
+                uniforms.gustStrengthRadius = SIMD4<Float>(g.strength * fadeG, g.radius, 0, 0)
+            }
+        }
+
         // Спрайты котёнка/снеговика готовим ДО рендера и рисуем в ТОМ ЖЕ проходе,
         // что и снег. Раньше спрайты шли отдельным render-pass с повторным
         // present и затирали уже нарисованный снег — снег «пропадал» на время
@@ -268,10 +306,10 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
                 sumDx += abs(d.x); sumDy += abs(d.y)
             }
             let frac = Double(moved) / Double(cur.count) * 100
-            NSLog("probe: n=%d fps=%.1f moved=%.1f%% meandx=%.2f meandy=%.2f melting=%d inset=%.0f",
+            NSLog("probe: n=%d fps=%.1f moved=%.1f%% meandx=%.2f meandy=%.2f melting=%d gust=%.0f",
                   cur.count, fps, frac,
                   sumDx / Float(cur.count), sumDy / Float(cur.count),
-                  melting, simulation.topInset)
+                  melting, activeGust?.strength ?? 0)
         } else {
             NSLog("probe: n=%d fps=%.1f melting=%d (first sample)", cur.count, fps, melting)
         }
@@ -462,7 +500,7 @@ public final class OverlayCoordinator {
         }
     }
 
-    public func setLedges(_ rects: [CGRect], activeBodies: [CGRect] = []) {
+    public func setLedges(_ rects: [CGRect], activeBodies: [CGRect] = [], gust: WindowSourceClient.GustDrag? = nil) {
         // CGWindowList отдаёт глобальные координаты: origin — левый верхний угол
         // ГЛАВНОГО экрана (primary), Y растёт вниз. Шейдер работает в top-left
         // координатах своего оверлея, поэтому:
@@ -519,6 +557,20 @@ public final class OverlayCoordinator {
             }
             view.ledges = local
             view.windowBodies = bodiesLocal
+            // Порыв: глобальные CG-координаты → локальные drawable-пиксели
+            // окна-оверлея этой вьюхи.
+            if let g = gust {
+                let scale = Float(window.backingScaleFactor)
+                let originX = (Float(g.originX) - Float(cgWindowFrame.minX)) * scale
+                let originY = (Float(g.originY) - Float(cgWindowFrame.minY)) * scale
+                view.pendingGust = SnowMetalView.Gust(
+                    origin: SIMD2<Float>(originX, originY),
+                    direction: SIMD2<Float>(Float(g.dirX), Float(g.dirY)),
+                    strength: Float(g.strength) * scale,
+                    radius: 320 * scale)
+            } else {
+                view.pendingGust = nil
+            }
         }
     }
 
