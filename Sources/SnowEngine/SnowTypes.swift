@@ -16,11 +16,13 @@ public enum SnowDensity: Int, CaseIterable {
     }
 
     /// Базовое число частиц на эталонный экран 1920x1080 (масштабируется по площади).
+    /// Удвоено, чтобы на кромках окон мог накапливаться заметно больший сугроб
+    /// (котёнку нужно ~2× больше снега).
     public var particleBudget: Int {
         switch self {
-        case .light: return 2_000
-        case .steady: return 5_000
-        case .blizzard: return 11_000
+        case .light: return 4_000
+        case .steady: return 10_000
+        case .blizzard: return 22_000
         }
     }
 }
