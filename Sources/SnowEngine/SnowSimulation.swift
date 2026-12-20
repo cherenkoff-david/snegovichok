@@ -57,12 +57,16 @@ public final class SnowSimulation {
         let maxY: Float = respawnOnly ? top - 1 : max(top + 1, size.y)
         let p = SIMD2<Float>(Float.random(in: 0...max(1, size.x)),
                              Float.random(in: minY...maxY))
-        let r = Float.random(in: 1.4...3.6)
-        let fall = Float.random(in: 40...130)
+        // Глубина/параллакс: ближние (depth→1) крупнее и быстрее, дальние мельче.
+        let depth = Float.random(in: 0...1)
+        // радиус и «базовая» скорость привязаны к глубине для объёма.
+        let r = 1.2 + depth * 2.6 + Float.random(in: 0...0.4)
+        let fall = 25 + depth * 95 + Float.random(in: 0...20)
         return Snowflake(position: p,
                          velocity: SIMD2<Float>(0, fall),
                          radius: r,
-                         phase: Float.random(in: 0...(2 * .pi)))
+                         phase: Float.random(in: 0...(2 * .pi)),
+                         depth: depth)
     }
 
     /// Подогнать число частиц под текущую плотность, размер экрана и разрешение.

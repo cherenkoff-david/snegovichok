@@ -19,6 +19,9 @@ public struct Snowflake {
     /// секунды — такая снежинка быстро тает/испаряется и уходит с экрана.
     /// Для обычных снежинок всегда 1.
     public var fade: Float
+    /// Глубина/параллакс: 0 = далеко (мелко, тускло, медленно, малый снос),
+    /// 1 = близко (крупно, ярко, быстро, большой снос). Даёт объём/параллакс.
+    public var depth: Float
 
     public init(position: SIMD2<Float> = .zero,
                 velocity: SIMD2<Float> = .zero,
@@ -26,7 +29,8 @@ public struct Snowflake {
                 phase: Float = 0,
                 stuck: Float = 0,
                 stuckTime: Float = 0,
-                fade: Float = 1) {
+                fade: Float = 1,
+                depth: Float = 0.5) {
         self.position = position
         self.velocity = velocity
         self.radius = radius
@@ -34,6 +38,7 @@ public struct Snowflake {
         self.stuck = stuck
         self.stuckTime = stuckTime
         self.fade = fade
+        self.depth = depth
     }
 }
 
