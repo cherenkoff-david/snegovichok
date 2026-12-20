@@ -12,8 +12,11 @@ public final class SnowRenderPipeline {
     /// По одному буферу на экран: у каждого оверлея своя симуляция и свои леджи.
     private let particleBuffers: [MTLBuffer]
     private let ledgeBuffers: [MTLBuffer]
+    /// Полные прямоугольники окон (тело), чтобы прятать снег ВНУТРИ них.
+    private let bodyBuffers: [MTLBuffer]
     private let maxParticles: Int
     private let maxLedges = 32
+    private let maxBodies = 32
 
     public init(device: MTLDevice,
                 maxParticles: Int = 40_000,
@@ -48,18 +51,23 @@ public final class SnowRenderPipeline {
 
         let length = MemoryLayout<Snowflake>.stride * maxParticles
         let ledgeLength = MemoryLayout<CollisionRect>.stride * maxLedges
+        let bodyLength = MemoryLayout<CollisionRect>.stride * maxBodies
         var pBuffers: [MTLBuffer] = []
         var lBuffers: [MTLBuffer] = []
+        var bBuffers: [MTLBuffer] = []
         for _ in 0..<max(1, slotCount) {
             guard let p = device.makeBuffer(length: length, options: .storageModeShared),
-                  let l = device.makeBuffer(length: ledgeLength, options: .storageModeShared) else {
+                  let l = device.makeBuffer(length: ledgeLength, options: .storageModeShared),
+                  let b = device.makeBuffer(length: bodyLength, options: .storageModeShared) else {
                 throw SnowEngineError.noBuffer
             }
             pBuffers.append(p)
             lBuffers.append(l)
+            bBuffers.append(b)
         }
         self.particleBuffers = pBuffers
         self.ledgeBuffers = lBuffers
+        self.bodyBuffers = bBuffers
     }
 
     /// Сколько экранных слотов (буферов) доступно.
@@ -111,7 +119,7 @@ public final class SnowRenderPipeline {
     }
 
     /// Обновить буфер частиц данными.
-    public func upload(particles: [Snowflake], ledges: [CGRect] = [], scale: Float = 2, slot: Int = 0) {
+    public func upload(particles: [Snowflake], ledges: [CGRect] = [], bodies: [CGRect] = [], scale: Float = 2, slot: Int = 0) {
         let count = min(particles.count, maxParticles)
         guard count > 0, particleBuffers.indices.contains(slot) else { return }
         let ptr = particleBuffers[slot].contents().bindMemory(to: Snowflake.self, capacity: count)
@@ -119,6 +127,23 @@ public final class SnowRenderPipeline {
             ptr.update(from: src.baseAddress!, count: count)
         }
         uploadLedges(ledges: ledges, scale: scale, slot: slot)
+        uploadBodies(bodies: bodies, scale: scale, slot: slot)
+    }
+
+    /// Обновить буфер полных прямоугольников окон (тело) — снег внутри них прячется.
+    public func uploadBodies(bodies: [CGRect], scale: Float = 2, slot: Int = 0) {
+        guard bodyBuffers.indices.contains(slot) else { return }
+        var rects = bodies.map {
+            CollisionRect(minX: Float($0.minX) * scale,
+                          minY: Float($0.minY) * scale,
+                          maxX: Float($0.maxX) * scale,
+                          maxY: Float($0.maxY) * scale)
+        }
+        rects = Array(rects.prefix(maxBodies))
+        while rects.count < maxBodies {
+            rects.append(CollisionRect(minX: -1, minY: -1, maxX: -1, maxY: -1))
+        }
+        bodyBuffers[slot].contents().copyMemory(from: rects, byteCount: MemoryLayout<CollisionRect>.stride * maxBodies)
     }
 
     /// Обновить только буфер коллизий-леджей (без перетирания позиций частиц).
@@ -160,10 +185,12 @@ public final class SnowRenderPipeline {
                        spriteBuffer: MTLBuffer? = nil) {
         guard particleCount > 0,
               particleBuffers.indices.contains(slot),
-              ledgeBuffers.indices.contains(slot) else { return }
+              ledgeBuffers.indices.contains(slot),
+              bodyBuffers.indices.contains(slot) else { return }
         let count = min(particleCount, maxParticles)
         let particleBuffer = particleBuffers[slot]
         let ledgeBuffer = ledgeBuffers[slot]
+        let bodyBuffer = bodyBuffers[slot]
 
         var u = uniforms
         guard let cmd = commandQueue.makeCommandBuffer() else { return }
@@ -173,6 +200,7 @@ public final class SnowRenderPipeline {
             compute.setBuffer(particleBuffer, offset: 0, index: 0)
             compute.setBytes(&u, length: MemoryLayout<SnowUniforms>.stride, index: 1)
             compute.setBuffer(ledgeBuffer, offset: 0, index: 2)
+            compute.setBuffer(bodyBuffer, offset: 0, index: 3)
             let threadsPerGroup = MTLSize(width: 256, height: 1, depth: 1)
             let groups = MTLSize(width: (count + 255) / 256, height: 1, depth: 1)
             compute.dispatchThreadgroups(groups, threadsPerThreadgroup: threadsPerGroup)

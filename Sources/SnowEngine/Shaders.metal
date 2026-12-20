@@ -39,6 +39,7 @@ kernel void simulateFlakes(
     device Snowflake *flakes [[buffer(0)]],
     constant SnowUniforms &u [[buffer(1)]],
     constant Rect *ledges [[buffer(2)]],
+    constant Rect *bodies [[buffer(3)]],
     uint id [[thread_position_in_grid]]
 ) {
     Snowflake f = flakes[id];
@@ -60,6 +61,33 @@ kernel void simulateFlakes(
     float gravY = u.gravity * (0.6 + f.radius * 0.2) + windY;
 
     bool stuck = f.stuck > 0.5;
+
+    // Снег НЕ должен быть виден внутри тела открытого окна — иначе снег,
+    // сброшенный с закрывшегося верхнего окна, падает сквозь окно ниже и
+    // загораживает его содержимое. Если снежинка оказалась ВНУТРИ тела окна
+    // (ниже верхней кромки), сразу уводим её в респавн сверху.
+    for (uint bi = 0; bi < 32u; ++bi) {
+        Rect b = bodies[bi];
+        if (b.minY < 0.0 || b.maxX <= b.minX || b.maxY <= b.minY) { continue; }
+        if (f.position.x >= b.minX && f.position.x <= b.maxX &&
+            f.position.y > b.minY + 2.0 && f.position.y < b.maxY) {
+            float hB = max(1.0, u.viewportSize.y);
+            float topB = max(0.0, u.topInset);
+            float seedB = f.phase * 12.9898 + u.time * 78.233;
+            float hxB = fract(sin(seedB) * 43758.5453);
+            float hyB = fract(sin(seedB + 1.2345) * 24634.6345);
+            // Возвращаем над верхом кадра, с разбросом по глубине — вход
+            // не пачкой, без «арки».
+            f.position = float2(hxB * max(1.0, u.viewportSize.x),
+                                topB - 8.0 - hyB * (hB * 2.0));
+            f.stuck = 0.0;
+            f.stuckTime = 0.0;
+            f.fade = 1.0;
+            f.velocity = float2(windX, gravY);
+            flakes[id] = f;
+            return;
+        }
+    }
 
     // Котёнок «выметает» снег по пути: лежащий снег внутри sweep-зоны
     // перестаёт лежать и БЫСТРО ТАЕТ. Сброшенные снежинки получают fade < 1:

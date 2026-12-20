@@ -51,6 +51,15 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         didSet {
             guard ledges != oldValue else { return }
             hasLedgesChanged = true
+            hasBodiesChanged = true
+        }
+    }
+    /// Полные прямоугольники окон (тело). Снег внутри них не рисуется —
+    /// иначе снег, сброшенный с закрывшегося окна, падает сквозь окно ниже.
+    public var windowBodies: [CGRect] = [] {
+        didSet {
+            guard windowBodies != oldValue else { return }
+            hasBodiesChanged = true
         }
     }
     /// Номер буфера в общем pipeline (по одному на экран).
@@ -84,6 +93,7 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
     private var uploadedCount = 0
     private var uploadedRevision = -1
     private var hasLedgesChanged = false
+    private var hasBodiesChanged = false
 
     public func draw(in view: MTKView) {
         guard let descriptor = currentRenderPassDescriptor,
@@ -118,16 +128,23 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         // / движение окон: при новом наборе леджей частицы в буфере — это снег CPU,
         // а он не знает о перемещениях окон и перезапишет актуальную GPU-симуляцию.
         if needsUpload || uploadedCount != simulation.particles.count || uploadedRevision != simulation.revision {
-            pipeline.upload(particles: simulation.particles, ledges: ledges, scale: scale, slot: slot)
+            pipeline.upload(particles: simulation.particles, ledges: ledges, bodies: windowBodies, scale: scale, slot: slot)
             uploadedCount = simulation.particles.count
             uploadedRevision = simulation.revision
             needsUpload = false
             hasLedgesChanged = false
-        } else if hasLedgesChanged {
-            // Обновили только леджи, без перетирания частиц: их положение на GPU
-            // живое и должно сохраняться между кадрами.
-            pipeline.uploadLedges(ledges: ledges, scale: scale, slot: slot)
-            hasLedgesChanged = false
+            hasBodiesChanged = false
+        } else if hasLedgesChanged || hasBodiesChanged {
+            // Обновили только леджи/тела окон, без перетирания частиц: их
+            // положение на GPU живое и должно сохраняться между кадрами.
+            if hasLedgesChanged {
+                pipeline.uploadLedges(ledges: ledges, scale: scale, slot: slot)
+                hasLedgesChanged = false
+            }
+            if hasBodiesChanged {
+                pipeline.uploadBodies(bodies: windowBodies, scale: scale, slot: slot)
+                hasBodiesChanged = false
+            }
         }
 
         var uniforms = simulation.uniforms
@@ -449,6 +466,8 @@ public final class OverlayCoordinator {
                                        height: windowFrame.height)
             var local: [CGRect] = []
             local.reserveCapacity(rects.count)
+            var bodiesLocal: [CGRect] = []
+            bodiesLocal.reserveCapacity(rects.count)
             for rect in rects {
                 // ВАЖНО: для снега нам нужна ТОЛЬКО кромка (верх окна), а не
                 // всё окно. Если оставить окно целиком, шейдер считает любую
@@ -464,8 +483,19 @@ public final class OverlayCoordinator {
                                     y: intersection.minY - cgWindowFrame.minY,
                                     width: intersection.width,
                                     height: 2))
+
+                // Полное тело окна — чтобы ПОЛНОСТЬЮ спрятать падающий внутри
+                // него снег. Полоса дока (height == 2) телом не считается.
+                guard rect.height > 4 else { continue }
+                let body = rect.intersection(cgWindowFrame)
+                if body.isNull || body.width < 40 || body.height < 4 { continue }
+                bodiesLocal.append(CGRect(x: body.minX - cgWindowFrame.minX,
+                                          y: body.minY - cgWindowFrame.minY,
+                                          width: body.width,
+                                          height: body.height))
             }
             view.ledges = local
+            view.windowBodies = bodiesLocal
         }
     }
 
