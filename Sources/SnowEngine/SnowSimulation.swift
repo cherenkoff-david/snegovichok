@@ -193,19 +193,4 @@ public final class SnowSimulation {
         }
         revision &+= 1
     }
-
-    /// Смести снег в радиусе под курсором (варежка).
-    public func sweep(at center: SIMD2<Float>, radius: Float) {
-        let r2 = radius * radius
-        for i in particles.indices {
-            let d = particles[i].position - center
-            if dot(d, d) <= r2 {
-                particles[i].position = SIMD2<Float>(
-                    particles[i].position.x + d.x * 0.6,
-                    particles[i].position.y + d.y * 0.6
-                )
-                particles[i].velocity *= 0.4
-            }
-        }
-    }
 }

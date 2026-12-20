@@ -44,7 +44,6 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         didSet { snowman.enabled = snowmanMode; if !snowmanMode { snowman.reset() } }
     }
 
-    public var acceptsCatch: Bool = false
     /// Порыв ветра от перетаскивания окна (drawable px). Затухает сам.
     public struct Gust {
         public var origin: SIMD2<Float>
@@ -79,7 +78,6 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
     }
     /// Номер буфера в общем pipeline (по одному на экран).
     public let slot: Int
-    private var lastMouse: CGPoint?
 
     public init(screen: NSScreen, pipeline: SnowRenderPipeline, simulation: SnowSimulation, spriteRenderer: SpriteRenderer? = nil, slot: Int = 0) {
         self.pipeline = pipeline
@@ -353,22 +351,6 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         }
         return out
     }
-
-    // Варежка: сметаем снег под курсором.
-    public override func mouseMoved(with event: NSEvent) {
-        guard acceptsCatch else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        lastMouse = point
-        let scale = Float(window?.backingScaleFactor ?? 2)
-        let center = SIMD2<Float>(Float(point.x) * scale, Float(bounds.height - point.y) * scale)
-        simulation.sweep(at: center, radius: 70 * scale)
-    }
-
-    public override func mouseDragged(with event: NSEvent) {
-        mouseMoved(with: event)
-    }
-
-    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// Управляет окнами-оверлеями на всех подключённых экранах.
@@ -382,19 +364,11 @@ public final class OverlayCoordinator {
     private var density: SnowDensity = .steady
     private var wind: WindModel = WindModel()
 
-    public enum PointerMode {
-        /// Клики проходят сквозь снег.
-        case passthrough
-        /// Варежка: оверлей ловит мышь и сметает снег.
-        case `catch`
-    }
-
     public var isSnowing: Bool = true {
         didSet { applyVisibility() }
     }
 
     private var fullscreenSuppressed = false
-    private var pointerMode: PointerMode = .passthrough
 
     public init?(simulation: SnowSimulation = SnowSimulation()) {
         self.simulation = simulation
@@ -486,18 +460,6 @@ public final class OverlayCoordinator {
         self.wind = wind
         simulation.wind = wind
         simulations.forEach { $0.wind = wind }
-    }
-
-    public func setPointerMode(_ mode: PointerMode) {
-        pointerMode = mode
-        let catches = mode == .catch
-        for window in windows {
-            window.ignoresMouseEvents = !catches
-            if catches { window.makeKeyAndOrderFront(nil) }
-        }
-        for view in views {
-            view.acceptsCatch = catches
-        }
     }
 
     public func setLedges(_ rects: [CGRect], activeBodies: [CGRect] = [], gust: WindowSourceClient.GustDrag? = nil) {

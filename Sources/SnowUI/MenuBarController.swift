@@ -11,7 +11,6 @@ public final class MenuBarController {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let prefs = Preferences.shared
     private let fullscreenWatcher = FullscreenWatcher()
-    private var mittenMode = false
 
     public init() {}
 
@@ -90,12 +89,6 @@ public final class MenuBarController {
 
         menu.addItem(.separator())
 
-        let mittenItem = NSMenuItem(title: mittenMode ? "Режим варежки: вкл" : "Режим варежки",
-                                    action: #selector(toggleMitten), keyEquivalent: "m")
-        mittenItem.target = self
-        mittenItem.state = mittenMode ? .on : .off
-        menu.addItem(mittenItem)
-
         let clearItem = NSMenuItem(title: "Лопата — убрать всё", action: #selector(clearAll), keyEquivalent: "k")
         clearItem.target = self
         menu.addItem(clearItem)
@@ -162,18 +155,6 @@ public final class MenuBarController {
         rebuildMenu()
     }
 
-    @objc private func toggleMitten() {
-        mittenMode.toggle()
-        coordinator?.setPointerMode(mittenMode ? .catch : .passthrough)
-        if mittenMode, let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "hand.point.up.left.fill", accessibilityDescription: "Режим варежки")
-            button.image?.isTemplate = true
-        } else if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "snowflake", accessibilityDescription: "Снеговичок")
-            button.image?.isTemplate = true
-        }
-        rebuildMenu()
-    }
 
     @objc private func clearAll() {
         coordinator?.clearAll()
