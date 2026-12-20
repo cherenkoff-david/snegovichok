@@ -199,7 +199,7 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         }
         if let g = activeGust {
             let ageF = Float(nowFrame - gustSetAt)
-            let life: Float = 0.55
+            let life: Float = 0.9
             if ageF >= life {
                 activeGust = nil
             } else {
@@ -529,7 +529,7 @@ public final class OverlayCoordinator {
                     origin: SIMD2<Float>(originX, originY),
                     direction: SIMD2<Float>(Float(g.dirX), Float(g.dirY)),
                     strength: Float(g.strength) * scale,
-                    radius: 320 * scale)
+                    radius: 460 * scale)
             } else {
                 view.pendingGust = nil
             }

@@ -70,9 +70,9 @@ kernel void simulateFlakes(
     // Скорость падения масштабируется глубиной: дальние падают медленно.
     float gravY = (u.gravity * (0.6 + f.radius * 0.2)) * parallax + windY;
 
-    // ПОРЫВ ВЕТРА при перетаскивании окна: в радиусе от origin снег относится
-    // в направлении dir со силой strength. Лежащие снежинки срываются с кромки.
-    float gustBoost = 0.0;
+    // ПОРЫВ ВЕТРА при перетаскивании окна: в зоне порыва снег «вихрится» —
+    // отклоняется по направлению drag + лёгкий поворот вокруг центра + подъём.
+    // Лежащие снежинки срываются с кромки.
     if (u.gustStrengthRadius.x > 0.001) {
         float2 gOrigin = u.gustOriginDir.xy;
         float2 gDir = u.gustOriginDir.zw;
@@ -81,18 +81,24 @@ kernel void simulateFlakes(
         float2 dvec = f.position - gOrigin;
         float dist = length(dvec);
         float falloff = clamp(1.0 - dist / gRadius, 0.0, 1.0);
-        // Боковой вклад сильнее, лёгкий подъём вверх-в сторону (вихрь).
-        float2 gustVel = gDir * gStrength * falloff;
+        float falloff2 = falloff * falloff;
+        // Направление вдоль drag + перпендикуляр (вихрь) + вверх.
+        float2 perp = float2(-dvec.y, dvec.x) / max(1.0, dist);
+        float2 gustVel = gDir * gStrength * falloff2
+                       + perp * gStrength * 0.5 * falloff2;
+        // Ограничиваем «скорость вихря», чтобы снежинки не телепортировались,
+        // а заметно увлекались потоком.
+        float gmag = length(gustVel);
+        float gcap = 900.0;
+        if (gmag > gcap) { gustVel *= gcap / gmag; }
         windX += gustVel.x;
-        gravY += gustVel.y;
-        gustBoost = falloff;
+        // Подъём вверх (снег «взвивается») + вертикальная составляющая drag.
+        gravY += gustVel.y - gStrength * 0.35 * falloff2;
         // Срываем лежащий снег в зоне порыва.
-        if (f.stuck > 0.5 && falloff > 0.05) {
+        if (f.stuck > 0.5 && falloff > 0.04) {
             f.stuck = 0.0;
             f.stuckTime = 0.0;
-            // Подбрасываем в направлении ветра + вверх, чтобы снег «взвился».
-            f.velocity = float2(gDir.x * gStrength * falloff,
-                                gDir.y * gStrength * falloff - 40.0 * falloff);
+            f.velocity = float2(gustVel.x, gustVel.y - 120.0 * falloff2);
             f.position = f.position + float2(gDir.x, gDir.y) * 2.0;
             flakes[id] = f;
             return;

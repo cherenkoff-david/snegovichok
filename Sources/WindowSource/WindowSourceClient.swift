@@ -34,7 +34,7 @@ public final class WindowSourceClient {
     public func start() {
         guard !isRunning else { return }
         isRunning = true
-        timer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             self?.refresh()
         }
         timer?.tolerance = 0.2
@@ -123,20 +123,31 @@ public final class WindowSourceClient {
         var bestDx: CGFloat = 0
         var bestDy: CGFloat = 0
         var bestRect: CGRect? = nil
-        for (i, r) in rects.enumerated() where r.height > 4 {
-            guard let prev = lastRects[i] else { continue }
-            // Сопоставляем по ближайшему предыдущему окну с похожим размером.
+        // Робастное сопоставление: для каждого текущего окна ищем ближайшее
+        // предыдущее по центру (индексы могут смещаться при закрытии/открытии
+        // окон). Берём окно, которое сместилось сильнее всех.
+        let prevRects = Array(lastRects.values)
+        for r in rects where r.height > 4 {
+            var nearest: CGRect? = nil
+            var nearestDist = CGFloat.greatestFiniteMagnitude
+            for prev in prevRects {
+                // То же окно = практически тот же размер (окно не ресайзят,
+                // а двигают). Это отсекает ложные пары с доком/другими окнами.
+                guard abs(r.width - prev.width) < 24, abs(r.height - prev.height) < 24 else { continue }
+                let d = hypot(r.midX - prev.midX, r.midY - prev.midY)
+                if d < nearestDist { nearestDist = d; nearest = prev }
+            }
+            guard let prev = nearest else { continue }
             let dx = r.midX - prev.midX
             let dy = r.midY - prev.midY
             let move = hypot(dx, dy)
-            let sizeDelta = abs(r.width - prev.width) + abs(r.height - prev.height)
-            if sizeDelta < 40, move > bestMove {
+            if move > bestMove {
                 bestMove = move; bestDx = dx; bestDy = dy; bestRect = r
             }
         }
         // Скорость сдвига (CSS px/с). Порог отсекает мелкие дрожания.
         let moveSpeed = bestMove / CGFloat(dt)
-        if bestMove > 10, moveSpeed > 60, let br = bestRect {
+        if bestMove > 4, moveSpeed > 25, let br = bestRect {
             let len = max(0.001, hypot(bestDx, bestDy))
             let strength = min(2800, 700 + moveSpeed * 1.2)
             gust = GustDrag(originX: br.midX, originY: br.midY,
