@@ -34,6 +34,8 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
     private let pipeline: SnowRenderPipeline
     private var simulation: SnowSimulation
     private var elapsedTime: Float = 0
+    /// Время предыдущего кадра (CACurrentMediaTime) — для реального deltaTime.
+    private var lastFrameAt: TimeInterval = 0
     private var startTime: TimeInterval = CACurrentMediaTime()
     private let spriteRenderer: SpriteRenderer?
     private let snowman = SnowmanAnimation()
@@ -76,7 +78,11 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         self.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         self.isPaused = false
         self.enableSetNeedsDisplay = false
-        self.preferredFramesPerSecond = 60
+        // 120 кадров в секунду для более плавного снега (физика в шейдере
+        // использует deltaTime, поэтому скорость снега в реальном времени
+        // не меняется — меняется лишь плавность). Если дисплей 60 Гц или
+        // приложение не успевает — MTKView сам опустится до достижимой частоты.
+        self.preferredFramesPerSecond = 120
         self.framebufferOnly = false
         self.autoResizeDrawable = true
         self.layer?.isOpaque = false
@@ -109,7 +115,21 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
             return
         }
 
-        elapsedTime += 1.0 / Float(max(1, preferredFramesPerSecond))
+        // Время шага — РЕАЛЬНОЕ (от предыдущего кадра), а не «предполагаемое»
+        // 1/fps. Так физика корректна на любом дисплее (60, 120 Гц) и не
+        // «переускоряется», если MTKView вызывает draw чаще, чем презентует.
+        let nowFrame = CACurrentMediaTime()
+        let realDt: Float
+        if lastFrameAt > 0 {
+            realDt = Float(nowFrame - lastFrameAt)
+        } else {
+            realDt = 1.0 / Float(max(1, preferredFramesPerSecond))
+        }
+        lastFrameAt = nowFrame
+        // Защита от больших скачков (сон, перетаскивание окна): не даём снегу
+        // телепортироваться за один кадр.
+        let dt = min(max(realDt, 1.0 / 240.0), 1.0 / 20.0)
+        elapsedTime += dt
 
         // Полоса меню-бара: снег туда не сыплется ни на старте (seed), ни при респавне.
         let menuInset: Float = {
@@ -151,7 +171,7 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         uniforms.viewportSize = size
         uniforms.topInset = menuInset
         uniforms.gravity = simulation.gravity
-        uniforms.deltaTime = 1.0 / Float(max(1, preferredFramesPerSecond))
+        uniforms.deltaTime = dt
         uniforms.time = elapsedTime
 
         // Спрайты котёнка/снеговика готовим ДО рендера и рисуем в ТОМ ЖЕ проходе,
