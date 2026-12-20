@@ -39,13 +39,13 @@ public final class SnowmanAnimation {
 
     private let walkDuration: TimeInterval = 6.0
     private let snowmanLinger: TimeInterval = 8.0
-    /// Порог появления котёнка — пропорционален ширине кромки. Нужна РЕАЛЬНО
-    /// толстая шапка: на 1 px кромки ~1.2 лежащих снежинки (1111 px → ~1333,
-    /// 626 px → ~751). Так котёнок выбегает редко, когда снега насыпало много.
-    private let startRatio: Float = 2.5
+    /// Порог появления котёнка — пропорционален ширине кромки. Основной
+    /// критерий теперь — ПОЛНОЕ покрытие по ширине (coverage >= 0.98, без белых
+    /// пропусков). Толщина — вспомогательная: ~1.2 снежинки на px кромки.
+    private let startRatio: Float = 1.2
 
     private func startRequirement(_ width: Float) -> Int {
-        max(400, Int(width * startRatio))
+        max(300, Int(width * startRatio))
     }
 
     private var episodes: [String: Episode] = [:]
@@ -95,7 +95,7 @@ public final class SnowmanAnimation {
                 // достаточная толщина. Если снег лежит лишь пятном на части
                 // кромки (ветер сдул, окно частично под другим окном) — котёнок
                 // не выбегает, снег просто лежит.
-                guard ledge.coverage >= 0.95,
+                guard ledge.coverage >= 0.98,
                       ledge.flakeCount >= startRequirement(Float(ledge.rect.width)),
                       ledge.rect.width >= 120 else { continue }
                 episodes[key] = Episode(startX: Float(ledge.rect.minX),

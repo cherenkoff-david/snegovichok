@@ -264,7 +264,13 @@ kernel void simulateFlakes(
                 // Хашем по фазе: часть снежинок «ложится» на второй-третий слой
                 // шапки, а не в одну линию. Так шапка получает толщину.
                 float hFrac = fmod(f.phase * 7.13 + f.position.x * 0.017, 1.0);
-                newY = r.minY - hFrac * ledgeThickness;
+                // НЕРАВНОМЕРНОСТЬ: высота шапки зависит от X — где-то сугробик
+                // выше, где-то ниже (реалистичные бугры). Две гармоники по X.
+                float bump = 0.55
+                           + 0.30 * sin(f.position.x * 0.021)
+                           + 0.15 * sin(f.position.x * 0.061 + 1.7);
+                float localThickness = ledgeThickness * clamp(bump, 0.25, 1.4);
+                newY = r.minY - hFrac * localThickness;
                 stuck = true;
                 f.stuck = 1.0;
                 f.stuckTime = 0.0;
@@ -352,18 +358,37 @@ vertex SnowVertexOut snowVertex(
     // На M1/Metal point-size ограничен 511 px, но маленькие частицы легко
     // «замываются» сглаживанием; 6 px дают стабильную видимость.
     out.color = hidden ? float4(1.0, 1.0, 1.0, 0.0) : float4(1.0, 1.0, 1.0, 1.0);
-    out.pointSize = hidden ? 0.0 : max(6.0, f.radius * 4.2);
+    // Заметно крупнее, чтобы читались 6 лучей звёздочки (мелкие точки
+    // сливаются в кружок при антиалиасинге).
+    out.pointSize = hidden ? 0.0 : max(14.0, f.radius * 5.4);
     return out;
 }
 
+// Снежинка-звёздочка (6 лучей) вместо кружка.
 fragment float4 snowFragment(SnowVertexOut in [[stage_in]],
                              float2 pointCoord [[point_coord]]) {
-    float2 c = pointCoord - 0.5;
-    float d = length(c) * 2.0;
-    if (d > 1.0) { discard_fragment(); }
-    float soft = smoothstep(1.0, 0.55, d);
+    float2 c = pointCoord - 0.5;      // -0.5..0.5
+    float r = length(c) * 2.0;        // 0 в центре, ~1 у края
+    float ang = atan2(c.y, c.x);
+
+    // 6 лучей с острыми «долинами» между ними: берём cos(6θ), возводим
+    // в степень, чтобы лучи были тонкими и хорошо различимыми.
+    float lobes = 0.5 + 0.5 * cos(ang * 6.0);
+    float arm = pow(lobes, 4.0);      // тонкие острые лучи
+
+    // Вдоль луча радиус доходит до ~1, между лучами — только маленький центр.
+    float rayLen = mix(0.22, 1.0, arm);
+    // Мягкий край, но лучи заметно выступают за центр.
+    float shape = smoothstep(rayLen + 0.05, rayLen - 0.12, r);
+
+    // Плотное ядро-«узелок».
+    float core = smoothstep(0.26, 0.08, r);
+
+    float alpha = max(shape, core);
+    if (alpha <= 0.03) { discard_fragment(); }
+
     float4 color = in.color;
-    color.a *= soft;
+    color.a *= clamp(alpha * 1.05 + core * 0.5, 0.0, 1.0);
     return color;
 }
 
