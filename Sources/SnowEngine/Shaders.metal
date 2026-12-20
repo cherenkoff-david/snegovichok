@@ -107,31 +107,49 @@ kernel void simulateFlakes(
 
     bool stuck = f.stuck > 0.5;
 
-    // Снег НЕ должен быть виден внутри тела открытого окна — иначе снег,
-    // сброшенный с закрывшегося верхнего окна, падает сквозь окно ниже и
-    // загораживает его содержимое. Если снежинка оказалась ВНУТРИ тела окна
-    // (ниже верхней кромки), сразу уводим её в респавн сверху.
+    // ПЛАВНОЕ ТАЯНИЕ внутри тела активного окна. Снежинка, попавшая в тело
+    // окна, НЕ телепортируется, а плавно гаснет (~0.45 с), будто тает, и лишь
+    // потом уходит в респавн. Признак «тает в окне» — f.stuck < 0.
+    // Ищем, в каком теле окна снежинка находится.
+    int bodyHit = -1;
     for (uint bi = 0; bi < 32u; ++bi) {
         Rect b = bodies[bi];
         if (b.minY < 0.0 || b.maxX <= b.minX || b.maxY <= b.minY) { continue; }
         if (f.position.x >= b.minX && f.position.x <= b.maxX &&
-            f.position.y > b.minY + 2.0 && f.position.y < b.maxY) {
+            f.position.y > b.minY + 2.0 && f.position.y < b.maxY) { bodyHit = int(bi); break; }
+    }
+    if (bodyHit >= 0) {
+        if (f.stuck > -0.5) {
+            // Начинаем таяние: помечаем, запоминаем «жизнь».
+            f.stuck = -1.0;
+            f.stuckTime = 0.0;
+            flakes[id] = f;
+            return;
+        }
+        // Уже тает: уменьшаем «жизнь», держим почти на месте (чуть вниз).
+        f.stuckTime += dt / 0.45;
+        f.position.y += gravY * dt * 0.15;
+        if (f.stuckTime >= 1.0) {
             float hB = max(1.0, u.viewportSize.y);
             float topB = max(0.0, u.topInset);
             float seedB = f.phase * 12.9898 + u.time * 78.233;
             float hxB = fract(sin(seedB) * 43758.5453);
             float hyB = fract(sin(seedB + 1.2345) * 24634.6345);
-            // Возвращаем над верхом кадра, с разбросом по глубине — вход
-            // не пачкой, без «арки».
             f.position = float2(hxB * max(1.0, u.viewportSize.x),
                                 topB - 8.0 - hyB * (hB * 2.0));
             f.stuck = 0.0;
             f.stuckTime = 0.0;
             f.fade = 1.0;
             f.velocity = float2(windX, gravY);
-            flakes[id] = f;
-            return;
         }
+        flakes[id] = f;
+        return;
+    } else if (f.stuck < -0.5) {
+        // Вышла из всех окон во время таяния — продолжаем падать.
+        f.stuck = 0.0;
+        f.stuckTime = 0.0;
+        flakes[id] = f;
+        return;
     }
 
     // Котёнок «выметает» снег по пути: лежащий снег внутри sweep-зоны
@@ -406,6 +424,14 @@ vertex SnowVertexOut snowVertex(
     // sizeScale = 0.55 (далеко) … 1.5 (близко).
     float sizeScale = mix(0.55, 1.5, f.depth);
     float alphaScale = mix(0.35, 1.0, f.depth);   // воздушная перспектива
+    // Таяние внутри окна (f.stuck < 0): плавно гасим по «жизни» stuckTime 0→1,
+    // снежинка мягко растворяется, почти не двигаясь.
+    if (f.stuck < -0.5) {
+        float life = clamp(f.stuckTime, 0.0, 1.0);
+        float meltAlpha = (1.0 - life);
+        alphaScale *= meltAlpha * meltAlpha;   // быстро к концу — «растаяла»
+        sizeScale *= mix(0.5, 1.0, meltAlpha);  // и чуть уменьшается
+    }
     out.color = hidden ? float4(1.0, 1.0, 1.0, 0.0) : float4(1.0, 1.0, 1.0, alphaScale);
     // 8-лучевая снежинка; размер зависит от глубины (ближние крупнее).
     out.pointSize = hidden ? 0.0 : max(6.0, f.radius * 3.8 * sizeScale);

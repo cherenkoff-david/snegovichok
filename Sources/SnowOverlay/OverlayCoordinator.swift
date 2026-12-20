@@ -294,6 +294,7 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
         }
         let cur = rd.map { $0.position }
         let melting = rd.reduce(0) { $0 + ($1.fade < 1.0 ? 1 : 0) }
+        let bodyMelt = rd.reduce(0) { $0 + ($1.stuck < -0.5 ? 1 : 0) }
         if probeLast.count == cur.count {
             var moved = 0
             var sumDx: Float = 0
@@ -304,10 +305,10 @@ public final class SnowMetalView: MTKView, MTKViewDelegate {
                 sumDx += abs(d.x); sumDy += abs(d.y)
             }
             let frac = Double(moved) / Double(cur.count) * 100
-            NSLog("probe: n=%d fps=%.1f moved=%.1f%% meandx=%.2f meandy=%.2f melting=%d gust=%.0f",
+            NSLog("probe: n=%d fps=%.1f moved=%.1f%% meandx=%.2f meandy=%.2f melting=%d bodyMelt=%d gust=%.0f",
                   cur.count, fps, frac,
                   sumDx / Float(cur.count), sumDy / Float(cur.count),
-                  melting, activeGust?.strength ?? 0)
+                  melting, bodyMelt, activeGust?.strength ?? 0)
         } else {
             NSLog("probe: n=%d fps=%.1f melting=%d (first sample)", cur.count, fps, melting)
         }
