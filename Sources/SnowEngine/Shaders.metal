@@ -241,6 +241,13 @@ kernel void simulateFlakes(
         float slideAfter = (u.accumulateOnly > 0.5)
             ? 1e9
             : 15.0 + fmod(f.phase * 0.37, 18.0) - f.radius * 0.3;
+        // Нижний сугроб: снежинки у самого низа экрана рециркулируют
+        // через фиксированное время в ЛЮБОМ режиме — иначе все частицы
+        // осели бы внизу и снегопад «вымер» бы.
+        bool isBottomBank = f.position.y > u.viewportSize.y - 40.0;
+        if (isBottomBank) {
+            slideAfter = 9.0 + fmod(f.phase * 0.61, 8.0);
+        }
         // За 2 с до схода плавно «испаряем» снежинку.
         float meltStart = slideAfter - 2.0;
         if (f.stuckTime > meltStart && slideAfter > 2.0) {
@@ -253,6 +260,18 @@ kernel void simulateFlakes(
             stuck = false;
             f.stuck = 0.0;
             f.stuckTime = 0.0;
+            if (isBottomBank) {
+                // Нижний сугроб «перерождается»: уходим наверх, чтобы снегопад
+                // продолжался (а не застревал у низа навсегда).
+                float hB2 = max(1.0, u.viewportSize.y);
+                float topB2 = max(0.0, u.topInset);
+                float bandB2 = clamp(hB2 * 0.60, 1.0, max(1.0, hB2 - topB2));
+                f.position = float2(fmod(f.phase * 977.0, max(1.0, u.viewportSize.x)),
+                                    topB2 - 8.0 - fmod(f.phase * 5.31 + u.time * 0.29, bandB2));
+                f.velocity = float2(windX, gravY);
+                flakes[id] = f;
+                return;
+            }
             // Сдвигаем X по хешу от фазы, чтобы снежинка провалилась в «щель» сугроба
             // и не села обратно на ту же кромку в следующем кадре.
             float push = (fmod(f.phase * 13.0, 1.0) - 0.5) * 10.0;
@@ -263,7 +282,10 @@ kernel void simulateFlakes(
             newY = f.position.y + 2.0;
         } else {
             // Проверяем, на какой кромке лежим, и не сходим ли с неё по X.
-            bool stillOnLedge = false;
+            // Нижний сугроб не привязан к ledges-окнам — считаем его «на месте»,
+            // если снежинка у низа экрана.
+            bool stillOnLedge = isBottomBank;
+            if (isBottomBank) { newY = f.position.y; }
             for (uint i = 0; i < 32u; ++i) {
                 Rect r = ledges[i];
                 if (r.minY < 0.0 || r.maxX <= r.minX || r.maxY <= r.minY) { continue; }
@@ -366,24 +388,27 @@ kernel void simulateFlakes(
         }
     }
 
-    // Шапка экрана (меню-бар/notch) — зона, куда снег не сыплется вовсе.
-    // Верх полосы, в которой снежинка входит в кадр, = topInset.
-    float top = max(0.0, u.topInset);
-    // Дошла до низа кадра — новая попытка выхода. Верхняя точка появления
-    // ровно topInset - 2, поэтому снежинка физически не может находиться над
-    // панелью меню в момент отрисовки, она входит в кадр только ниже topInset.
+    // Дошла до НИЗА кадра — ложится в сугроб у нижней кромки экрана и
+    // накапливается там (а не исчезает). Снежинка «прилипает» чуть выше низа,
+    // с неравномерной высотой по X (хеш) — образуется снежный валик. Затем
+    // через bottomLinger секунд она уходит в респавн наверх: сугроб остаётся
+    // плотным, но снег продолжает циркулировать, не забивая экран целиком.
     if (f.position.y > u.viewportSize.y + 8.0) {
         float h = max(1.0, u.viewportSize.y);
-        // Ширина полосы респавна: 60% высоты кадра, чтобы не собиралась плотная
-        // «линия новая» — снежинки распределены по всей верхней трети.
-        float band = clamp(h * 0.60, 1.0, max(1.0, u.viewportSize.y - top));
-        f.position.y = top - 8.0 - fmod(f.phase * 7.31 + u.time * 0.37, band);
-        f.position.x = fmod(f.position.x + 97.0, max(1.0, u.viewportSize.x));
-        f.velocity = float2(windX, gravY);
-        f.stuck = 0.0;
+        // Неравномерная высота валика по X: 0…1 (макс ~34 drawable px высотою).
+        float bumpN = 0.5 + 0.5 * sin(f.position.x * 0.019 + 0.7);
+        float bumpN2 = 0.5 + 0.5 * sin(f.position.x * 0.053 + 2.1);
+        float edge = clamp(bumpN * 0.65 + bumpN2 * 0.35, 0.0, 1.0);
+        float hFrac = fmod(f.phase * 7.13, 1.0);
+        float bankDepth = (6.0 + edge * 26.0) * hFrac;   // до ~32 px вглубь
+        f.position = float2(f.position.x, h - bankDepth);
+        f.velocity = float2(0, 0);
+        f.stuck = 1.0;
         f.stuckTime = 0.0;
-        // Восстановить размер после «таяния»: хеш по фазе → свежий радиус 1.4…3.6 px.
-        f.radius = 1.4 + fmod(f.phase * 71.0 + u.time * 0.13, 1.0) * 2.2;
+        // Нижний сугроб тает/возвращается независимо от режима, чтобы снег
+        // не «вымирал» внизу: через bottomLinger секунд — наверх.
+        // Признак нижнего сугроба: stuckTime отсчитывается от 0, порог мал.
+        f.radius = 1.4 + fmod(f.phase * 71.0, 1.0) * 2.2;
     }
     // Обёртка по X: снежинка, вылетевшая за край, появляется с противоположной стороны.
     // Раньше это делалось с "+-8", но вместе с `sway` давало «наклонный дрейф» —
