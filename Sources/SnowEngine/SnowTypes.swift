@@ -20,9 +20,9 @@ public enum SnowDensity: Int, CaseIterable {
     /// (котёнку нужно ~2× больше снега).
     public var particleBudget: Int {
         switch self {
-        case .light: return 4_000
-        case .steady: return 10_000
-        case .blizzard: return 22_000
+        case .light: return 8_000
+        case .steady: return 20_000
+        case .blizzard: return 44_000
         }
     }
 }

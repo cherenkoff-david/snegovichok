@@ -19,7 +19,7 @@ public final class SnowRenderPipeline {
     private let maxBodies = 32
 
     public init(device: MTLDevice,
-                maxParticles: Int = 40_000,
+                maxParticles: Int = 120_000,
                 slotCount: Int = 4) throws {
         self.device = device
         self.maxParticles = maxParticles
