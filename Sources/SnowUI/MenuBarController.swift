@@ -31,7 +31,11 @@ public final class MenuBarController {
     private func rebuildMenu() {
         let menu = NSMenu()
 
-        let title = NSMenuItem(title: "Снеговичок", action: nil, keyEquivalent: "")
+        // Заголовок меню с версией: установленная = активная (текущий запуск).
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "—"
+        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "—"
+        let title = NSMenuItem(title: "Снеговичок v\(version) (build \(build)) — активна",
+                               action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
         menu.addItem(.separator())
